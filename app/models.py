@@ -78,7 +78,7 @@ class AlertRecord(BaseModel):
 
 
 class ScanRequest(BaseModel):
-    custom_rss_urls: list[str] = Field(default_factory=list)
+    custom_rss_urls: list[str] = Field(default_factory=list, max_length=10)
     include_fixtures: bool = True
     use_llm: bool = False
 

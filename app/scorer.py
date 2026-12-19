@@ -28,7 +28,7 @@ _B2B_INTENT_TERMS = (
     "sync",
     "saas",
 )
-_DOLLAR_RE = re.compile(r"\$\s*([\d,]+(?:\.\d+)?)\s*(?:/\s*(hr|hour))?", re.IGNORECASE)
+_DOLLAR_RE = re.compile(r"\$\s*(\d[\d,]*(?:\.\d+)?)\s*(?:/\s*(hr|hour))?", re.IGNORECASE)
 
 
 def normalize_url(url: str) -> str:
@@ -184,10 +184,12 @@ def score_lead_deterministic(
     if matched_tags and any(_keyword_matches(term, f"{title_lower} {summary_lower}") for term in _B2B_INTENT_TERMS):
         score += 7
 
+    seen_neg: set[str] = set()
     for raw_neg in profile.negative_keywords:
         neg = raw_neg.strip().lower()
-        if not neg:
+        if not neg or neg in seen_neg:
             continue
+        seen_neg.add(neg)
         if _keyword_matches(neg, title_lower):
             score -= 40
         elif _keyword_matches(neg, combined_body):
@@ -227,6 +229,7 @@ async def enrich_lead_with_llm(
     lead: LeadItem,
     api_key: str | None = None,
     min_alert_score: int = 75,
+    client: httpx.AsyncClient | None = None,
 ) -> LeadItem:
     """Optionally refine a scored lead using Gemini 2.5 Flash with graceful fallback."""
     resolved_key = (api_key if api_key is not None else os.getenv("GEMINI_API_KEY", "")).strip()
@@ -235,8 +238,9 @@ async def enrich_lead_with_llm(
 
     endpoint = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.5-flash:generateContent?key={resolved_key}"
+        "gemini-2.5-flash:generateContent"
     )
+    headers = {"x-goog-api-key": resolved_key}
     prompt = (
         "You are a B2B freelance engineering strategist. Given this project lead, return ONLY valid JSON "
         'with keys "score_delta" (integer between -10 and 10) and "pitch_angle" (one concise outreach sentence).\n'
@@ -251,20 +255,29 @@ async def enrich_lead_with_llm(
     }
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(endpoint, json=payload)
-            resp.raise_for_status()
-            body = resp.json()
-            text = body["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = json.loads(text)
+        if client is not None:
+            resp = await client.post(endpoint, json=payload, headers=headers)
+        else:
+            async with httpx.AsyncClient(timeout=10.0) as local_client:
+                resp = await local_client.post(endpoint, json=payload, headers=headers)
+        resp.raise_for_status()
+        body = resp.json()
+        text = body["candidates"][0]["content"]["parts"][0]["text"]
+        parsed = json.loads(text)
     except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError):
         return lead
 
+    if not isinstance(parsed, dict):
+        return lead
+
     delta_raw = parsed.get("score_delta", 0)
-    try:
-        delta = max(-10, min(10, int(delta_raw)))
-    except (TypeError, ValueError):
+    if isinstance(delta_raw, bool):
         delta = 0
+    else:
+        try:
+            delta = max(-10, min(10, int(delta_raw)))
+        except (TypeError, ValueError):
+            delta = 0
 
     new_score = max(0, min(100, lead.score + delta))
     new_pitch = str(parsed.get("pitch_angle") or "").strip() or lead.pitch_angle

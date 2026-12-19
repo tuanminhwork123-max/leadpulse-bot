@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import re
+import socket
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -15,6 +18,9 @@ from app.models import RawLead
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 _TAG_RE = re.compile(r"<[^>]+>")
+MAX_CUSTOM_RSS_URLS = 10
+MAX_REMOTE_RESPONSE_BYTES = 1_500_000
+MAX_REMOTE_REDIRECTS = 3
 
 
 def _clean_text(value: str | None) -> str:
@@ -67,10 +73,11 @@ def parse_rss_xml(xml_text: str, source_name: str) -> list[RawLead]:
 
     # Atom <entry> fallback
     for entry in root.iter():
-        if not entry.tag.endswith("entry"):
+        if entry.tag.split("}")[-1].lower() != "entry":
             continue
         title = ""
         url = ""
+        fallback_url = ""
         published_at = ""
         summary = ""
         for child in entry:
@@ -78,18 +85,25 @@ def parse_rss_xml(xml_text: str, source_name: str) -> list[RawLead]:
             if tag == "title":
                 title = _clean_text(child.text)
             elif tag == "link":
-                url = _clean_text(child.attrib.get("href") or child.text)
+                href = _clean_text(child.attrib.get("href") or child.text)
+                rel = (child.attrib.get("rel") or "").strip().lower()
+                if href:
+                    if rel in ("", "alternate") and not url:
+                        url = href
+                    elif not fallback_url:
+                        fallback_url = href
             elif tag in ("published", "updated") and not published_at:
                 published_at = _clean_text(child.text)
             elif tag in ("summary", "content") and not summary:
                 summary = _clean_text(child.text)
-        if not title or not url:
+        final_url = url or fallback_url
+        if not title or not final_url:
             continue
         leads.append(
             RawLead(
                 title=title,
                 source=source_name,
-                url=url,
+                url=final_url,
                 published_at=published_at or _utc_now_iso(),
                 summary=summary,
                 budget_hint="",
@@ -222,21 +236,98 @@ def load_fixture_leads(fixtures_dir: Path = FIXTURES_DIR) -> list[RawLead]:
     return collected
 
 
-async def _fetch_remote_source(client: httpx.AsyncClient, url: str) -> list[RawLead]:
-    """Fetch a single remote RSS/JSON/HTML source safely without crashing the pipeline."""
-    clean_url = url.strip()
-    if not clean_url:
-        return []
+def _is_global_ip(raw_ip: str) -> bool:
+    """Return True only for globally routable unicast IP addresses."""
+    try:
+        ip = ipaddress.ip_address(raw_ip)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_global and not ip.is_multicast
+
+
+async def _is_safe_remote_url(url: str) -> bool:
+    """Validate that a user-supplied URL uses http(s) and resolves only to global IPs."""
+    parsed = urlsplit(url)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        return False
+    if parsed.username or parsed.password:
+        return False
+    hostname = (parsed.hostname or "").strip().rstrip(".")
+    if not hostname:
+        return False
+    try:
+        port = parsed.port or (443 if scheme == "https" else 80)
+    except ValueError:
+        return False
 
     try:
-        response = await client.get(clean_url, follow_redirects=True)
-        response.raise_for_status()
-    except httpx.HTTPError:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        pass
+    else:
+        return _is_global_ip(hostname)
+
+    try:
+        loop = asyncio.get_running_loop()
+        addr_infos = await loop.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+
+    if not addr_infos:
+        return False
+    return all(_is_global_ip(info[4][0]) for info in addr_infos)
+
+
+async def _fetch_remote_source(client: httpx.AsyncClient, url: str) -> list[RawLead]:
+    """Fetch a single remote RSS/JSON/HTML source safely without SSRF or OOM risk."""
+    current_url = url.strip()
+    if not current_url:
         return []
 
-    content_type = response.headers.get("content-type", "").lower()
-    text = response.text
-    source_name = f"Live Feed ({httpx.URL(clean_url).host or 'remote'})"
+    content_type = ""
+    raw_bytes = bytearray()
+    encoding = "utf-8"
+
+    for _ in range(MAX_REMOTE_REDIRECTS + 1):
+        if not await _is_safe_remote_url(current_url):
+            return []
+
+        try:
+            async with client.stream("GET", current_url, follow_redirects=False) as response:
+                if 300 <= response.status_code < 400 and "location" in response.headers:
+                    current_url = urljoin(current_url, response.headers["location"].strip())
+                    continue
+
+                if not (200 <= response.status_code < 300):
+                    return []
+
+                content_length = response.headers.get("content-length")
+                if content_length:
+                    try:
+                        if int(content_length) > MAX_REMOTE_RESPONSE_BYTES:
+                            return []
+                    except ValueError:
+                        pass
+
+                raw_bytes.clear()
+                async for chunk in response.aiter_bytes(chunk_size=65536):
+                    if len(raw_bytes) + len(chunk) > MAX_REMOTE_RESPONSE_BYTES:
+                        return []
+                    raw_bytes.extend(chunk)
+
+                content_type = response.headers.get("content-type", "").lower()
+                encoding = response.encoding or "utf-8"
+                break
+        except httpx.HTTPError:
+            return []
+    else:
+        return []
+
+    text = raw_bytes.decode(encoding, errors="replace")
+    source_name = f"Live Feed ({httpx.URL(current_url).host or 'remote'})"
 
     if "json" in content_type or text.lstrip().startswith(("{", "[")):
         return parse_json_feed(text, source_name)
@@ -254,7 +345,9 @@ async def collect_all_sources(
     if include_fixtures:
         leads.extend(load_fixture_leads())
 
-    urls = [u.strip() for u in (custom_rss_urls or []) if u and u.strip()]
+    urls = [
+        u.strip() for u in (custom_rss_urls or []) if u and u.strip()
+    ][:MAX_CUSTOM_RSS_URLS]
     if urls:
         headers = {"User-Agent": "LeadPulseAutomator/1.0 (+https://leadpulse.local)"}
         async with httpx.AsyncClient(timeout=8.0, headers=headers) as client:

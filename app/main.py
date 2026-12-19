@@ -5,9 +5,18 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+
+try:
+    from dotenv import load_dotenv
+except ImportError:  # pragma: no cover
+    load_dotenv = None
+
+if load_dotenv is not None:
+    load_dotenv()
 
 from app.models import (
     LeadItem,
@@ -31,27 +40,47 @@ async def run_pipeline_scan(
     custom_rss_urls: list[str] | None = None,
     include_fixtures: bool = True,
     use_llm: bool = False,
+    allow_live_alerts: bool = True,
 ) -> ScanResult:
-    """Execute end-to-end scrape -> score -> SQLite deduplicate -> alert dispatch."""
+    """Execute end-to-end scrape -> score -> SQLite deduplicate -> optional LLM enrich -> alert dispatch."""
     profile = store.get_profile()
     raw_leads = await collect_all_sources(
         custom_rss_urls=custom_rss_urls,
         include_fixtures=include_fixtures,
     )
 
-    scored_leads: list[LeadItem] = []
-    for raw in raw_leads:
-        item = score_lead_deterministic(raw, profile)
-        if use_llm and item.priority in ("HIGH", "MEDIUM"):
-            item = await enrich_lead_with_llm(item, min_alert_score=profile.min_alert_score)
-        scored_leads.append(item)
-
+    scored_leads = [score_lead_deterministic(raw, profile) for raw in raw_leads]
     new_leads, duplicate_count = store.upsert_leads(scored_leads)
+
+    if use_llm and any(lead.priority in ("HIGH", "MEDIUM") for lead in new_leads):
+        enriched_new: list[LeadItem] = []
+        async with httpx.AsyncClient(timeout=10.0) as llm_client:
+            for lead in new_leads:
+                if lead.priority in ("HIGH", "MEDIUM"):
+                    updated = await enrich_lead_with_llm(
+                        lead,
+                        min_alert_score=profile.min_alert_score,
+                        client=llm_client,
+                    )
+                    if updated != lead:
+                        store.update_lead_scoring(updated)
+                    enriched_new.append(updated)
+                else:
+                    enriched_new.append(lead)
+        new_leads = enriched_new
 
     high_new = [lead for lead in new_leads if lead.priority == "HIGH"]
     alerts_queued = 0
     for lead in high_new:
-        dispatch = await dispatch_alert(lead)
+        if allow_live_alerts:
+            dispatch = await dispatch_alert(lead)
+        else:
+            dispatch = await dispatch_alert(
+                lead,
+                telegram_token="",
+                chat_id="",
+                webhook_url="",
+            )
         store.record_alert(
             lead_id=lead.id,
             lead_title=lead.title,
@@ -92,7 +121,12 @@ def create_app(
         store = LeadStore(resolved_db)
         application.state.store = store
         if should_auto_seed and store.get_stats()["total_leads"] == 0:
-            await run_pipeline_scan(store, include_fixtures=True, use_llm=False)
+            await run_pipeline_scan(
+                store,
+                include_fixtures=True,
+                use_llm=False,
+                allow_live_alerts=False,
+            )
         yield
 
     application = FastAPI(

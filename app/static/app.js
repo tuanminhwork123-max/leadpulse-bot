@@ -439,8 +439,17 @@
       renderTelegramCard();
 
       if (els.pipelineStatusText && state.stats && state.stats.last_scan_at) {
-        const hhmm = state.stats.last_scan_at.slice(11, 16);
-        els.pipelineStatusText.textContent = `Updated ${hhmm}`;
+        const parsed = new Date(state.stats.last_scan_at);
+        if (!Number.isNaN(parsed.getTime())) {
+          const localTime = parsed.toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+          els.pipelineStatusText.textContent = `Updated ${localTime}`;
+        } else {
+          const hhmm = String(state.stats.last_scan_at).slice(11, 16);
+          els.pipelineStatusText.textContent = hhmm ? `Updated ${hhmm} UTC` : "Ready";
+        }
       }
     } catch (err) {
       showToast(err.message || "Unable to refresh leads.", true);
@@ -485,12 +494,22 @@
         throw new Error(data.detail || `Could not send alert (HTTP ${res.status})`);
       }
       await refreshAll();
-      const isLiveSent = data.dispatch?.mode === "live" && data.dispatch?.status === "sent";
-      showToast(
-        isLiveSent
-          ? "Test alert sent to Telegram."
-          : "Test alert preview ready (connect a Telegram bot token to send live)."
-      );
+      const dispatch = data.dispatch || {};
+      const channelLabel = dispatch.channel === "webhook" ? "webhook" : "Telegram";
+      if (dispatch.mode === "live") {
+        if (dispatch.status === "sent") {
+          showToast(`Test alert sent to ${channelLabel}.`);
+        } else {
+          showToast(
+            `Live ${channelLabel} delivery failed (${dispatch.status || "unknown error"}).`,
+            true
+          );
+        }
+      } else {
+        showToast(
+          "Test alert preview ready (connect Telegram or webhook credentials to send live)."
+        );
+      }
     } catch (err) {
       showToast(err.message || "Could not send test alert.", true);
     } finally {

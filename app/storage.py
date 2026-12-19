@@ -134,8 +134,12 @@ class LeadStore:
 
     def save_profile(self, profile: ScoringProfile) -> ScoringProfile:
         cleaned = ScoringProfile(
-            target_keywords=[k.strip().lower() for k in profile.target_keywords if k.strip()],
-            negative_keywords=[k.strip().lower() for k in profile.negative_keywords if k.strip()],
+            target_keywords=list(
+                dict.fromkeys(k.strip().lower() for k in profile.target_keywords if k.strip())
+            ),
+            negative_keywords=list(
+                dict.fromkeys(k.strip().lower() for k in profile.negative_keywords if k.strip())
+            ),
             min_alert_score=profile.min_alert_score,
         )
         now = _utc_now_iso()
@@ -244,6 +248,18 @@ class LeadStore:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
         return self._row_to_lead(row) if row else None
+
+    def update_lead_scoring(self, lead: LeadItem) -> None:
+        """Persist updated score, priority, and pitch angle after LLM enrichment."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE leads
+                SET score = ?, priority = ?, pitch_angle = ?
+                WHERE id = ?
+                """,
+                (lead.score, lead.priority, lead.pitch_angle, lead.id),
+            )
 
     def rescore_all(self, profile: ScoringProfile | None = None) -> list[LeadItem]:
         active_profile = profile or self.get_profile()

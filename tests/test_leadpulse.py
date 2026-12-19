@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 from pathlib import Path
 
 import httpx
@@ -11,9 +12,17 @@ from fastapi.testclient import TestClient
 
 from app.main import create_app
 from app.models import LeadItem, RawLead, ScoringProfile
-from app.notifier import dispatch_alert, export_leads_csv
-from app.scorer import score_lead_deterministic
-from app.scraper import FIXTURES_DIR, parse_html_board, parse_json_feed, parse_rss_xml
+from app.notifier import dispatch_alert, export_leads_csv, format_telegram_message
+from app.scorer import enrich_lead_with_llm, score_lead_deterministic
+from app.scraper import (
+    FIXTURES_DIR,
+    MAX_REMOTE_RESPONSE_BYTES,
+    collect_all_sources,
+    parse_html_board,
+    parse_json_feed,
+    parse_rss_xml,
+)
+from app.storage import LeadStore
 
 
 def test_parse_rss_xml_fixture_and_malformed_handling() -> None:
@@ -278,3 +287,283 @@ def test_health_and_filtered_high_leads_endpoints(tmp_path: Path) -> None:
         assert csv_res.status_code == 200
         assert "text/csv" in csv_res.headers["content-type"]
         assert "pitch_angle" in csv_res.text
+
+
+def test_parse_atom_feed_prefers_alternate_link_and_ignores_non_entry() -> None:
+    atom_xml = """<?xml version="1.0" encoding="utf-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <title>Atom Jobs</title>
+      <subentry>
+        <title>Should Be Ignored</title>
+        <link href="https://example.com/ignored"/>
+      </subentry>
+      <entry>
+        <title>First Alternate Entry</title>
+        <link rel="alternate" href="https://example.com/jobs/first"/>
+        <link rel="replies" href="https://example.com/jobs/first/comments"/>
+        <link rel="enclosure" href="https://example.com/jobs/first.png"/>
+        <updated>2026-12-18T10:00:00Z</updated>
+        <summary>Build FastAPI automation pipeline.</summary>
+      </entry>
+      <entry>
+        <title>Enclosure Before Alternate</title>
+        <link rel="enclosure" href="https://example.com/jobs/second.png"/>
+        <link rel="alternate" href="https://example.com/jobs/second"/>
+        <published>2026-12-18T11:00:00Z</published>
+      </entry>
+    </feed>"""
+
+    leads = parse_rss_xml(atom_xml, "Atom Jobs")
+    assert len(leads) == 2
+    assert leads[0].title == "First Alternate Entry"
+    assert leads[0].url == "https://example.com/jobs/first"
+    assert leads[1].title == "Enclosure Before Alternate"
+    assert leads[1].url == "https://example.com/jobs/second"
+
+
+@pytest.mark.anyio
+async def test_remote_feed_blocks_ssrf_redirects_and_oversized_responses(tmp_path: Path) -> None:
+    small_rss = """<?xml version="1.0"?>
+    <rss version="2.0"><channel>
+      <item><title>Remote FastAPI Job</title><link>https://example.com/remote-fastapi</link></item>
+    </channel></rss>"""
+
+    with respx.mock(assert_all_called=False) as mock_router:
+        loopback_route = mock_router.get("http://127.0.0.1:8000/api/leads").mock(
+            return_value=httpx.Response(200, text=small_rss)
+        )
+        redirect_route = mock_router.get("https://93.184.216.34/redirect").mock(
+            return_value=httpx.Response(302, headers={"Location": "http://127.0.0.1:8000/api/leads"})
+        )
+        oversized_route = mock_router.get("https://93.184.216.34/huge.xml").mock(
+            return_value=httpx.Response(200, text="x" * (MAX_REMOTE_RESPONSE_BYTES + 1024))
+        )
+        valid_route = mock_router.get("https://93.184.216.34/feed.xml").mock(
+            return_value=httpx.Response(200, text=small_rss, headers={"Content-Type": "application/xml"})
+        )
+
+        leads = await collect_all_sources(
+            custom_rss_urls=[
+                "http://127.0.0.1:8000/api/leads",
+                "http://10.0.0.1/internal",
+                "http://169.254.169.254/latest/meta-data/",
+                "http://[::1]/secret",
+                "file:///etc/passwd",
+                "https://93.184.216.34/redirect",
+                "https://93.184.216.34/huge.xml",
+                "https://93.184.216.34/feed.xml",
+            ],
+            include_fixtures=False,
+        )
+
+    assert loopback_route.call_count == 0
+    assert redirect_route.call_count == 1
+    assert oversized_route.call_count == 1
+    assert valid_route.call_count == 1
+    assert len(leads) == 1
+    assert leads[0].title == "Remote FastAPI Job"
+
+    # API rejects >10 custom URLs
+    app = create_app(db_path=tmp_path / "urlcap.db", auto_seed=False)
+    with TestClient(app) as client:
+        too_many = [f"https://93.184.216.34/feed-{i}.xml" for i in range(11)]
+        res = client.post("/api/scan", json={"include_fixtures": False, "custom_rss_urls": too_many})
+        assert res.status_code == 422
+
+
+def test_budget_parser_handles_bare_comma_and_duplicate_negative_keywords(tmp_path: Path) -> None:
+    raw = RawLead(
+        title="Python Automation Script",
+        source="Remote Feed",
+        url="https://example.com/jobs/comma-budget",
+        published_at="2026-12-18T10:00:00Z",
+        summary="Build a WordPress helper script in Python.",
+        budget_hint="Budget: $, negotiable",
+    )
+    single_neg = ScoringProfile(target_keywords=["python"], negative_keywords=["wordpress"])
+    dup_neg = ScoringProfile(target_keywords=["python"], negative_keywords=["wordpress", "WordPress"])
+
+    scored_once = score_lead_deterministic(raw, single_neg)
+    scored_dup = score_lead_deterministic(raw, dup_neg)
+    assert scored_once.score == scored_dup.score
+
+    store = LeadStore(tmp_path / "dedup_profile.db")
+    saved = store.save_profile(
+        ScoringProfile(
+            target_keywords=["Python", "python", "fastapi"],
+            negative_keywords=["WordPress", "wordpress", "unpaid"],
+            min_alert_score=75,
+        )
+    )
+    assert saved.target_keywords == ["python", "fastapi"]
+    assert saved.negative_keywords == ["wordpress", "unpaid"]
+
+
+@pytest.mark.anyio
+async def test_telegram_html_escaping_handles_brackets_underscores_and_backticks() -> None:
+    lead = LeadItem(
+        id="esc001",
+        title="[Remote] Python & <AI> Scraper",
+        source="Board `v2` <beta>",
+        url="https://example.com/job_42?a=1&b=2",
+        published_at="2026-12-18T10:00:00Z",
+        summary="Build a scraper.",
+        budget_hint="$3,000 `fixed`",
+        matched_tags=["machine learning", "fastapi"],
+        score=88,
+        priority="HIGH",
+        pitch_angle="Offer <fast> & reliable [Python] pipeline.",
+        first_seen_at="2026-12-18T10:01:00Z",
+    )
+
+    rendered = format_telegram_message(lead)
+    assert "<b>[Remote] Python &amp; &lt;AI&gt; Scraper</b>" in rendered
+    assert "#machine_learning" in rendered
+    assert "https://example.com/job_42?a=1&amp;b=2" in rendered
+    assert "<code>Board `v2` &lt;beta&gt;</code>" in rendered
+
+    with respx.mock(assert_all_called=True) as mock_router:
+        route = mock_router.post("https://api.telegram.org/botHTML_TOKEN/sendMessage").mock(
+            return_value=httpx.Response(200, json={"ok": True, "result": {"message_id": 7}})
+        )
+        res = await dispatch_alert(lead, telegram_token="HTML_TOKEN", chat_id="555", webhook_url="")
+
+    assert res["status"] == "sent"
+    sent_payload = json.loads(route.calls[0].request.read().decode("utf-8"))
+    assert sent_payload["parse_mode"] == "HTML"
+    assert "&lt;AI&gt;" in sent_payload["text"]
+
+
+@pytest.mark.anyio
+async def test_enrich_lead_with_llm_header_auth_and_non_dict_fallback() -> None:
+    lead = LeadItem(
+        id="llm001",
+        title="FastAPI Automation Lead",
+        source="Remote AI RSS",
+        url="https://example.com/llm-lead",
+        published_at="2026-12-18T10:00:00Z",
+        summary="Build a Python workflow.",
+        budget_hint="$3,000 fixed",
+        matched_tags=["fastapi", "automation"],
+        score=70,
+        priority="MEDIUM",
+        pitch_angle="Original pitch.",
+        first_seen_at="2026-12-18T10:01:00Z",
+    )
+    endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+
+    # Valid JSON dict updates score, priority, and pitch using header auth
+    with respx.mock(assert_all_called=True) as mock_router:
+        route = mock_router.post(endpoint).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": json.dumps(
+                                            {
+                                                "score_delta": 8,
+                                                "pitch_angle": "Refined Gemini pitch.",
+                                            }
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        )
+        enriched = await enrich_lead_with_llm(lead, api_key="SECRET_GEMINI_KEY", min_alert_score=75)
+
+    assert route.calls[0].request.headers.get("x-goog-api-key") == "SECRET_GEMINI_KEY"
+    assert "key=" not in str(route.calls[0].request.url)
+    assert enriched.score == 78
+    assert enriched.priority == "HIGH"
+    assert enriched.pitch_angle == "Refined Gemini pitch."
+
+    # Non-dict JSON (list / null) falls back cleanly without crashing
+    for bad_json_text in ('[{"score_delta": 5}]', "null"):
+        with respx.mock(assert_all_called=True) as mock_router:
+            mock_router.post(endpoint).mock(
+                return_value=httpx.Response(
+                    200,
+                    json={"candidates": [{"content": {"parts": [{"text": bad_json_text}]}}]},
+                )
+            )
+            fallback = await enrich_lead_with_llm(lead, api_key="SECRET_GEMINI_KEY", min_alert_score=75)
+        assert fallback == lead
+
+
+def test_llm_enrichment_skips_duplicates_on_repeat_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "TEST_GEMINI_KEY")
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+    monkeypatch.delenv("WEBHOOK_URL", raising=False)
+
+    endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    app = create_app(db_path=tmp_path / "llm_dedup.db", auto_seed=False)
+
+    with respx.mock(assert_all_called=False) as mock_router:
+        gemini_route = mock_router.post(endpoint).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": json.dumps(
+                                            {"score_delta": 3, "pitch_angle": "Enriched once."}
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        )
+        with TestClient(app) as client:
+            first = client.post("/api/scan", json={"include_fixtures": True, "use_llm": True})
+            assert first.status_code == 200
+            first_calls = gemini_route.call_count
+            assert first_calls > 0
+
+            second = client.post("/api/scan", json={"include_fixtures": True, "use_llm": True})
+            assert second.status_code == 200
+            assert second.json()["new_count"] == 0
+            assert gemini_route.call_count == first_calls
+
+
+def test_auto_seed_never_dispatches_live_alerts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "LIVE_BOT_TOKEN")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123456")
+    monkeypatch.setenv("WEBHOOK_URL", "https://hooks.example.com/alerts")
+
+    with respx.mock(assert_all_called=False) as mock_router:
+        tg_route = mock_router.post("https://api.telegram.org/botLIVE_BOT_TOKEN/sendMessage").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+        hook_route = mock_router.post("https://hooks.example.com/alerts").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+
+        app = create_app(db_path=tmp_path / "autoseed.db", auto_seed=True)
+        with TestClient(app) as client:
+            alerts_res = client.get("/api/alerts")
+            assert alerts_res.status_code == 200
+            alerts = alerts_res.json()["alerts"]
+            assert len(alerts) >= 5
+            assert all(a["mode"] == "dry_run_preview" for a in alerts)
+
+    assert tg_route.call_count == 0
+    assert hook_route.call_count == 0

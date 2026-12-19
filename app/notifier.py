@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import html
 import io
 import os
 from typing import Any
@@ -12,26 +13,27 @@ from app.models import LeadItem
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
-def _escape_md(text: str) -> str:
-    """Escape minimal Markdown control chars that could break Telegram parsing."""
-    return (text or "").replace("_", "\\_").replace("*", "\\*").replace("`", "\\`")
-
-
 def format_telegram_message(lead: LeadItem) -> str:
-    """Render a crisp Telegram Markdown alert card for a scored lead."""
-    badge = "HIGH-INTENT" if lead.priority == "HIGH" else lead.priority
-    tags = ", ".join(f"#{t.replace(' ', '_')}" for t in lead.matched_tags) or "#general"
-    budget = lead.budget_hint or "Not disclosed"
+    """Render a crisp Telegram HTML alert card for a scored lead."""
+    badge = html.escape("HIGH-INTENT" if lead.priority == "HIGH" else lead.priority)
+    tags = ", ".join(
+        f"#{html.escape(t.replace(' ', '_'))}" for t in lead.matched_tags
+    ) or "#general"
+    budget = html.escape(lead.budget_hint or "Not disclosed")
+    title = html.escape(lead.title)
+    source = html.escape(lead.source)
+    pitch = html.escape(lead.pitch_angle)
+    url = html.escape(lead.url)
 
     lines = [
-        f"*{badge} LEAD | Score {lead.score}/100*",
-        f"*{_escape_md(lead.title)}*",
+        f"<b>{badge} LEAD | Score {lead.score}/100</b>",
+        f"<b>{title}</b>",
         "",
-        f"Source: `{lead.source}`",
-        f"Budget: `{budget}`",
+        f"Source: <code>{source}</code>",
+        f"Budget: <code>{budget}</code>",
         f"Signals: {tags}",
-        f"Pitch Angle: {_escape_md(lead.pitch_angle)}",
-        f"URL: {lead.url}",
+        f"Pitch Angle: {pitch}",
+        f"URL: {url}",
     ]
     return "\n".join(lines)
 
@@ -62,7 +64,7 @@ async def dispatch_alert(
         payload = {
             "chat_id": target_chat,
             "text": preview,
-            "parse_mode": "Markdown",
+            "parse_mode": "HTML",
             "disable_web_page_preview": True,
         }
         try:
