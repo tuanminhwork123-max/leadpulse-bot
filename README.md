@@ -1,0 +1,3 @@
+# LeadPulse Automator
+
+Initializing repository.
