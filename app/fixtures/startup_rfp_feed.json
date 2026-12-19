@@ -1,0 +1,34 @@
+{
+  "source": "Startup RFP Feed",
+  "generated_at": "2026-12-18T12:00:00Z",
+  "items": [
+    {
+      "title": "RFP: Real Estate Listing Scraper & AI Deal Scoring Bot (Python/FastAPI)",
+      "url": "https://startup-rfp.example.com/rfp/real-estate-deal-bot-301",
+      "published_at": "2026-12-18T10:45:00Z",
+      "budget_hint": "$6,000 fixed",
+      "summary": "PropTech fund requires a Python scraper and FastAPI dashboard that ingests commercial listings, scores off-market automation opportunities with AI, and triggers Telegram deal alerts."
+    },
+    {
+      "title": "RFP: Automated Healthcare Claims OCR & Document Verification API",
+      "url": "https://startup-rfp.example.com/rfp/claims-ocr-verification-302",
+      "published_at": "2026-12-18T06:30:00Z",
+      "budget_hint": "$7,500 fixed",
+      "summary": "Digital health startup needs a high-accuracy PDF OCR extraction service in Python with FastAPI webhooks, audit logs, and formula-safe CSV export for billing teams."
+    },
+    {
+      "title": "RFP: Node.js Webhook Integration for Stripe Subscription Sync",
+      "url": "https://startup-rfp.example.com/rfp/stripe-webhook-sync-303",
+      "published_at": "2026-12-17T15:15:00Z",
+      "budget_hint": "$1,800 fixed",
+      "summary": "B2B SaaS needs a lightweight webhook listener to sync Stripe billing events, invoice statuses, and customer seat counts into our internal CRM."
+    },
+    {
+      "title": "RFP: Quick Shopify Liquid Banner & WordPress Landing Page Clone",
+      "url": "https://startup-rfp.example.com/rfp/shopify-wordpress-clone-304",
+      "published_at": "2026-12-16T09:00:00Z",
+      "budget_hint": "$250 fixed",
+      "summary": "Need someone to clone a promotional landing page in WordPress and tweak a Shopify hero banner before Friday; unpaid test task required."
+    }
+  ]
+}
