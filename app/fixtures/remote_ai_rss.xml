@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Remote AI &amp; Python Automation Feed</title>
+    <link>https://remote-ai-jobs.example.com</link>
+    <description>Curated B2B engineering contracts and AI workflow builds</description>
+    <item>
+      <title>Senior Python &amp; FastAPI Engineer for Invoice PDF OCR Pipeline</title>
+      <link>https://remote-ai-jobs.example.com/jobs/invoice-pdf-ocr-fastapi-101</link>
+      <pubDate>2026-12-18T09:15:00Z</pubDate>
+      <budget>$4,500 fixed</budget>
+      <description>Looking for a Python automation specialist to build a FastAPI microservice that parses supplier PDF invoices with OCR, validates totals, and pushes clean rows into PostgreSQL and Google Sheets.</description>
+    </item>
+    <item>
+      <title>Async Multi-Source Lead Scraper &amp; Telegram Alert Bot</title>
+      <link>https://remote-ai-jobs.example.com/jobs/async-lead-scraper-telegram-102</link>
+      <pubDate>2026-12-18T08:40:00Z</pubDate>
+      <budget>$2,800 fixed</budget>
+      <description>Need an async Python scraper using httpx and BeautifulSoup to monitor B2B tender boards, deduplicate listings in SQLite, score leads with an LLM, and send instant Telegram alerts to our sales team.</description>
+    </item>
+    <item>
+      <title>Build AI RAG Document Q&amp;A Assistant with FastAPI Backend</title>
+      <link>https://remote-ai-jobs.example.com/jobs/rag-document-assistant-103</link>
+      <pubDate>2026-12-17T21:30:00Z</pubDate>
+      <budget>$65/hr (40 hrs)</budget>
+      <description>Legal ops firm needs an automated PDF ingestion workflow and FastAPI REST API to extract contract clauses, run LLM summarization, and export structured compliance CSV reports.</description>
+    </item>
+    <item>
+      <title>Frontend React Dashboard Polish for SaaS Analytics Portal</title>
+      <link>https://remote-ai-jobs.example.com/jobs/react-dashboard-polish-104</link>
+      <pubDate>2026-12-17T16:10:00Z</pubDate>
+      <budget>$1,400 fixed</budget>
+      <description>Seeking a frontend developer to improve responsive tables, chart tooltips, and API pagination in our existing TypeScript dashboard.</description>
+    </item>
+    <item>
+      <title>WordPress Theme Customization &amp; WooCommerce Plugin Fixes</title>
+      <link>https://remote-ai-jobs.example.com/jobs/wordpress-theme-fixes-105</link>
+      <pubDate>2026-12-17T11:05:00Z</pubDate>
+      <budget>$180 fixed</budget>
+      <description>Small bakery site needs WordPress Elementor layout tweaks, PHP plugin updates, and basic contact form styling.</description>
+    </item>
+  </channel>
+</rss>

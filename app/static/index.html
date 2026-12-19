@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>LeadPulse — Automated Job &amp; Lead Finder</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <div class="ops-shell">
+    <!-- Top Header -->
+    <header class="topbar" role="banner">
+      <div class="brand-cluster">
+        <div class="brand-mark" aria-hidden="true">
+          <span class="pulse-ring"></span>
+          <svg class="brand-radar-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19.07 4.93A10 10 0 0 0 6.99 3.34" />
+            <path d="M4 6h.01" />
+            <path d="M2.29 9.62A10 10 0 1 0 21.31 8.35" />
+            <path d="M16.24 7.76A6 6 0 1 0 8.23 16.67" />
+            <path d="M12 18h.01" />
+            <path d="M17.99 11.66A6 6 0 0 1 15.77 16.67" />
+            <circle cx="12" cy="12" r="2" />
+            <path d="m13.41 10.59 5.66-5.66" />
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <h1>LeadPulse</h1>
+          <p class="brand-subtitle">Automated Job &amp; Lead Finder</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="status-chip" id="pipelineStatusChip" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="pipelineStatusText">Ready</span>
+        </div>
+        <button id="btnExportCsv" class="btn btn-secondary" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span>Export CSV</span>
+        </button>
+        <button id="btnRunScan" class="btn btn-primary" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+          </svg>
+          <span class="btn-label">Scan Now</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 4 Business KPI Cards -->
+    <section class="kpi-grid" aria-label="Lead summary metrics">
+      <article class="kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-icon kpi-icon-cyan" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <ellipse cx="12" cy="5" rx="9" ry="3" />
+              <path d="M3 5v14a9 3 0 0 0 18 0V5" />
+              <path d="M3 12a9 3 0 0 0 18 0" />
+            </svg>
+          </span>
+          <span class="kpi-label">Leads Found</span>
+        </div>
+        <div class="kpi-value mono" id="kpiTotalLeads">0</div>
+        <div class="kpi-foot">From 3 job boards</div>
+      </article>
+
+      <article class="kpi-card kpi-highlight-emerald">
+        <div class="kpi-header">
+          <span class="kpi-icon kpi-icon-emerald" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <circle cx="12" cy="12" r="6" />
+              <circle cx="12" cy="12" r="2" />
+            </svg>
+          </span>
+          <span class="kpi-label">Top Matches</span>
+        </div>
+        <div class="kpi-value-row">
+          <div class="kpi-value mono text-emerald" id="kpiHighLeads">0</div>
+          <span class="kpi-delta" id="kpiHighMeta">Score 75 or higher</span>
+        </div>
+        <div class="priority-dist-wrap">
+          <div
+            class="priority-dist-bar"
+            id="kpiPriorityBar"
+            role="img"
+            aria-label="Match distribution: 0 top, 0 medium, 0 low"
+          >
+            <span class="dist-seg dist-high" style="width: 0%"></span>
+            <span class="dist-seg dist-medium" style="width: 0%"></span>
+            <span class="dist-seg dist-low" style="width: 0%"></span>
+          </div>
+        </div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-icon kpi-icon-cyan" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <path d="m9 12 2 2 4-4" />
+            </svg>
+          </span>
+          <span class="kpi-label">Duplicates Skipped</span>
+        </div>
+        <div class="kpi-value mono text-cyan" id="kpiDuplicates">0</div>
+        <div class="kpi-foot">Auto-filtered</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-icon kpi-icon-amber" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m22 2-7 20-4-9-9-4Z" />
+              <path d="M22 2 11 13" />
+            </svg>
+          </span>
+          <span class="kpi-label">Telegram Alerts</span>
+        </div>
+        <div class="kpi-value mono text-amber" id="kpiAlertsReady">0</div>
+        <div class="kpi-foot">Ready to send</div>
+      </article>
+    </section>
+
+    <!-- Toast Banner -->
+    <div id="toastBanner" class="toast-banner hidden" role="status" aria-live="polite"></div>
+
+    <!-- Main 2-Column Workspace -->
+    <main id="main-content" class="workspace-grid" tabindex="-1">
+      <!-- Left: Leads Table -->
+      <section class="panel pipeline-panel" aria-labelledby="pipelineHeading">
+        <div class="panel-header">
+          <h2 id="pipelineHeading">Leads</h2>
+          <div class="filter-controls">
+            <div class="priority-tabs" role="tablist" aria-label="Filter leads by match level">
+              <button class="tab-btn active" role="tab" aria-selected="true" data-priority="ALL" type="button">
+                <span>All</span>
+                <span class="tab-count mono" id="countAll">0</span>
+              </button>
+              <button class="tab-btn" role="tab" aria-selected="false" data-priority="HIGH" type="button">
+                <span>Top</span>
+                <span class="tab-count mono" id="countHigh">0</span>
+              </button>
+              <button class="tab-btn" role="tab" aria-selected="false" data-priority="MEDIUM" type="button">
+                <span>Medium</span>
+                <span class="tab-count mono" id="countMedium">0</span>
+              </button>
+              <button class="tab-btn" role="tab" aria-selected="false" data-priority="LOW" type="button">
+                <span>Low</span>
+                <span class="tab-count mono" id="countLow">0</span>
+              </button>
+            </div>
+            <div class="search-box">
+              <label class="sr-only" for="searchInput">Search jobs or skills</label>
+              <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input id="searchInput" type="search" placeholder="Search jobs or skills..." autocomplete="off" />
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="leads-table" aria-label="Matched jobs and leads">
+            <thead>
+              <tr>
+                <th scope="col" class="col-score">Match</th>
+                <th scope="col" class="col-lead">Job</th>
+                <th scope="col" class="col-budget">Budget</th>
+                <th scope="col" class="col-tags">Skills</th>
+              </tr>
+            </thead>
+            <tbody id="leadsTableBody">
+              <tr>
+                <td colspan="4" class="empty-state">Loading leads...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Right: Telegram Preview + Alert Filters -->
+      <aside class="side-stack" aria-label="Telegram preview and alert filters">
+        <!-- Card 1: Telegram Preview -->
+        <section class="panel telegram-panel" aria-labelledby="telegramHeading">
+          <div class="panel-header compact">
+            <div class="tg-title-cluster">
+              <span class="tg-avatar" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m22 2-7 20-4-9-9-4Z" />
+                  <path d="M22 2 11 13" />
+                </svg>
+              </span>
+              <h2 id="telegramHeading">Telegram Preview</h2>
+            </div>
+            <span class="mode-pill" id="tgModeBadge">Preview</span>
+          </div>
+
+          <div class="tg-chat-stage">
+            <div class="tg-bubble">
+              <div class="tg-bubble-header">
+                <span class="tg-bot-name">LeadPulse Bot</span>
+                <span class="tg-badge-score mono" id="tgScoreChip">Match --</span>
+              </div>
+              <div class="tg-card-body" id="tgCardBody">
+                <p class="tg-empty-copy">Select a lead to preview its Telegram alert.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="tg-actions-row">
+            <a
+              id="tgInlineLink"
+              class="btn btn-secondary tg-open-btn"
+              href="#"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-disabled="true"
+            >
+              <span>Open Job Post</span>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7 17 17 7" />
+                <path d="M7 7h10v10" />
+              </svg>
+            </a>
+            <button id="btnSendTestAlert" class="btn btn-emerald-outline" type="button">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m22 2-7 20-4-9-9-4Z" />
+                <path d="M22 2 11 13" />
+              </svg>
+              <span class="btn-label">Send Test Alert</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Card 2: Alert Filters -->
+        <section class="panel rules-panel" aria-labelledby="rulesHeading">
+          <div class="panel-header compact">
+            <div class="rules-title-cluster">
+              <span class="rules-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="4" y1="21" x2="4" y2="14" />
+                  <line x1="4" y1="10" x2="4" y2="3" />
+                  <line x1="12" y1="21" x2="12" y2="12" />
+                  <line x1="12" y1="8" x2="12" y2="3" />
+                  <line x1="20" y1="21" x2="20" y2="16" />
+                  <line x1="20" y1="12" x2="20" y2="3" />
+                  <line x1="2" y1="14" x2="6" y2="14" />
+                  <line x1="10" y1="8" x2="14" y2="8" />
+                  <line x1="18" y1="16" x2="22" y2="16" />
+                </svg>
+              </span>
+              <h2 id="rulesHeading">Alert Filters</h2>
+            </div>
+          </div>
+
+          <form id="profileForm" class="rules-form">
+            <div class="field-group">
+              <label for="targetKeywordsInput">Must-have keywords</label>
+              <input id="targetKeywordsInput" type="text" placeholder="python, fastapi, ocr, automation, pdf..." autocomplete="off" />
+            </div>
+
+            <div class="field-group">
+              <label for="negativeKeywordsInput">Exclude keywords</label>
+              <input id="negativeKeywordsInput" type="text" placeholder="unpaid, wordpress, volunteer..." autocomplete="off" />
+            </div>
+
+            <div class="field-row">
+              <div class="field-group grow">
+                <div class="range-label-row">
+                  <label for="minAlertScoreInput">Alert score: <strong id="thresholdDisplay" class="threshold-value mono">75</strong><span class="threshold-plus mono">+</span></label>
+                </div>
+                <input id="minAlertScoreInput" class="threshold-range" type="range" min="45" max="95" step="1" value="75" />
+              </div>
+              <button id="btnSaveProfile" class="btn btn-cyan-outline" type="submit">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                  <polyline points="17 21 17 13 7 13 7 21" />
+                  <polyline points="7 3 7 8 15 8" />
+                </svg>
+                <span class="btn-label">Save Filters</span>
+              </button>
+            </div>
+          </form>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
