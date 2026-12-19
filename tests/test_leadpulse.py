@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 from app.models import LeadItem, RawLead, ScoringProfile
 from app.notifier import dispatch_alert, export_leads_csv, format_telegram_message
-from app.scorer import enrich_lead_with_llm, score_lead_deterministic
+from app.scorer import enrich_lead_with_llm, normalize_url, score_lead_deterministic
 from app.scraper import (
     FIXTURES_DIR,
     MAX_REMOTE_RESPONSE_BYTES,
@@ -23,6 +23,13 @@ from app.scraper import (
     parse_rss_xml,
 )
 from app.storage import LeadStore
+
+
+@pytest.fixture(autouse=True)
+def _isolate_live_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ensure local .env credentials never trigger live HTTP calls during tests."""
+    for var in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "WEBHOOK_URL", "GEMINI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
 
 
 def test_parse_rss_xml_fixture_and_malformed_handling() -> None:
@@ -339,7 +346,11 @@ async def test_remote_feed_blocks_ssrf_redirects_and_oversized_responses(tmp_pat
             return_value=httpx.Response(200, text="x" * (MAX_REMOTE_RESPONSE_BYTES + 1024))
         )
         valid_route = mock_router.get("https://93.184.216.34/feed.xml").mock(
-            return_value=httpx.Response(200, text=small_rss, headers={"Content-Type": "application/xml"})
+            return_value=httpx.Response(
+                200,
+                text=small_rss,
+                headers={"Content-Type": "application/xml; charset=utf8mb4"},
+            )
         )
 
         leads = await collect_all_sources(
@@ -349,6 +360,7 @@ async def test_remote_feed_blocks_ssrf_redirects_and_oversized_responses(tmp_pat
                 "http://169.254.169.254/latest/meta-data/",
                 "http://[::1]/secret",
                 "file:///etc/passwd",
+                "https://job[1].example.com/feed.xml",
                 "https://93.184.216.34/redirect",
                 "https://93.184.216.34/huge.xml",
                 "https://93.184.216.34/feed.xml",
@@ -502,9 +514,6 @@ def test_llm_enrichment_skips_duplicates_on_repeat_scan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GEMINI_API_KEY", "TEST_GEMINI_KEY")
-    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
-    monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
-    monkeypatch.delenv("WEBHOOK_URL", raising=False)
 
     endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
     app = create_app(db_path=tmp_path / "llm_dedup.db", auto_seed=False)
@@ -567,3 +576,19 @@ def test_auto_seed_never_dispatches_live_alerts(
 
     assert tg_route.call_count == 0
     assert hook_route.call_count == 0
+
+
+def test_malformed_bracketed_url_does_not_crash_scoring() -> None:
+    bad_url = "https://job[1].example.com/post"
+    assert normalize_url(bad_url) == bad_url.lower()
+    raw = RawLead(
+        title="FastAPI Automation Job",
+        source="Remote Feed",
+        url=bad_url,
+        published_at="2026-12-18T10:00:00Z",
+        summary="Python FastAPI workflow.",
+        budget_hint="$3,000 fixed",
+    )
+    scored = score_lead_deterministic(raw, ScoringProfile())
+    assert len(scored.id) == 12
+    assert scored.url == bad_url

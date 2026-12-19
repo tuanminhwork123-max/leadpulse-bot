@@ -48,9 +48,9 @@ Trong `app/notifier.py`, hàm `_sanitize_csv_cell()` kiểm tra:
 ## 4. Telegram Bot API & Graceful Degradation (Dry-Run Preview)
 
 - Khi có `TELEGRAM_BOT_TOKEN` và `TELEGRAM_CHAT_ID`, `dispatch_alert()` gửi HTTP POST JSON tới:
-  `https://api.telegram.org/bot<TOKEN>/sendMessage` với `parse_mode="Markdown"` và `disable_web_page_preview=True`.
+  `https://api.telegram.org/bot<TOKEN>/sendMessage` với `parse_mode="HTML"` và `disable_web_page_preview=True`.
 - **Xử lý lỗi an toàn**: Nếu token sai (`401`), Telegram lỗi (`500`), hoặc mất mạng (`httpx.HTTPError`), hàm KHÔNG `raise` exception mà ghi nhận `status="failed_http_401"` / `"failed_network"` vào bảng `alerts` để đội vận hành theo dõi.
-- **Chế độ Dry-Run Preview**: Khi chưa cấu hình secret (lúc demo cho khách hàng hoặc chạy local), hệ thống vẫn format đúng thẻ Markdown và trả về `mode="dry_run_preview"` để hiển thị ngay khung chat Telegram mẫu trên Dashboard.
+- **Chế độ Dry-Run Preview**: Khi chưa cấu hình secret (lúc demo cho khách hàng hoặc chạy local), hệ thống vẫn format đúng thẻ HTML (đã escape bằng `html.escape`) và trả về `mode="dry_run_preview"` để hiển thị ngay khung chat Telegram mẫu trên Dashboard.
 - **Unit test không phụ thuộc mạng thật**: Dùng thư viện `respx` để mock phản hồi `200`, `401`, `500` của Telegram API trong `tests/test_leadpulse.py`.
 
 ---
@@ -67,7 +67,7 @@ Trong `app/notifier.py`, hàm `_sanitize_csv_cell()` kiểm tra:
 > **Trả lời:** Chấm điểm deterministic chạy trong vài mili-giây, chi phí bằng 0, giải thích được rõ ràng từng từ khóa khớp và hoạt động ngay cả khi API LLM hết quota. Ta chỉ gọi Gemini (`gemini-2.5-flash`) ở bước làm giàu (enrichment) cho các lead đã vượt vòng lọc sơ bộ — giúp tiết kiệm 70–85% chi phí token và đảm bảo độ trễ thấp.
 
 ### Q4: "Team tôi hay đổi tiêu chí tìm khách (ví dụ tuần này tìm FastAPI, tuần sau tìm Shopify/CRM), tôi có phải sửa code không?"
-> **Trả lời:** Không cần đụng code. Mọi từ khóa mục tiêu, từ khóa loại trừ và ngưỡng điểm báo động đều lưu trong SQLite và chỉnh trực tiếp ngay trên panel **Editable Scoring Rules** của Dashboard. Bấm **Save & Rescore** là toàn bộ pipeline hiện có tự động tính lại điểm và phân loại ngay lập tức.
+> **Trả lời:** Không cần đụng code. Mọi từ khóa mục tiêu, từ khóa loại trừ và ngưỡng điểm báo động đều lưu trong SQLite và chỉnh trực tiếp ngay trên panel **Alert Filters** của Dashboard. Bấm **Save Filters** là toàn bộ pipeline hiện có tự động tính lại điểm và phân loại ngay lập tức.
 
 ### Q5: "Hệ thống này có dễ mở rộng lên chạy tự động mỗi 15 phút hoặc đồng bộ thẳng sang Google Sheets / HubSpot không?"
 > **Trả lời:** Rất dễ. Kiến trúc đã tách rõ 4 lớp (`scraper`, `scorer`, `storage`, `notifier`) và có sẵn endpoint `POST /api/scan` cùng `WEBHOOK_URL`. Bạn có thể gắn Render Cron Job / GitHub Actions gọi `POST /api/scan` mỗi 15 phút, hoặc trỏ `WEBHOOK_URL` thẳng vào Zapier / Make / n8n / HubSpot để đồng bộ CRM mà không phải viết lại core pipeline.

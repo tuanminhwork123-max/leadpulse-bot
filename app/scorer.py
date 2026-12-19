@@ -36,7 +36,10 @@ def normalize_url(url: str) -> str:
     raw = (url or "").strip()
     if not raw:
         return ""
-    parts = urlsplit(raw)
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        return raw.lower()
     scheme = (parts.scheme or "https").lower()
     netloc = parts.netloc.lower()
     path = parts.path.rstrip("/") or "/"

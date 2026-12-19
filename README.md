@@ -74,7 +74,7 @@ flowchart LR
 │   └── notifier.py                    # Telegram Bot, Webhook, formula-safe CSV export
 ├── docs/screenshots/dashboard.png     # Headless Chrome visual verification
 ├── scripts/capture_screenshot.py      # Reproducible UI screenshot generator
-├── tests/test_leadpulse.py            # 17 pytest tests (respx mocks + tmp_path DB)
+├── tests/test_leadpulse.py            # 18 pytest tests (respx mocks + tmp_path DB)
 ├── Dockerfile
 ├── render.yaml
 ├── requirements.txt

@@ -249,7 +249,10 @@ def _is_global_ip(raw_ip: str) -> bool:
 
 async def _is_safe_remote_url(url: str) -> bool:
     """Validate that a user-supplied URL uses http(s) and resolves only to global IPs."""
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
     scheme = parsed.scheme.lower()
     if scheme not in {"http", "https"}:
         return False
@@ -298,7 +301,10 @@ async def _fetch_remote_source(client: httpx.AsyncClient, url: str) -> list[RawL
         try:
             async with client.stream("GET", current_url, follow_redirects=False) as response:
                 if 300 <= response.status_code < 400 and "location" in response.headers:
-                    current_url = urljoin(current_url, response.headers["location"].strip())
+                    try:
+                        current_url = urljoin(current_url, response.headers["location"].strip())
+                    except ValueError:
+                        return []
                     continue
 
                 if not (200 <= response.status_code < 300):
@@ -326,7 +332,10 @@ async def _fetch_remote_source(client: httpx.AsyncClient, url: str) -> list[RawL
     else:
         return []
 
-    text = raw_bytes.decode(encoding, errors="replace")
+    try:
+        text = raw_bytes.decode(encoding, errors="replace")
+    except LookupError:
+        text = raw_bytes.decode("utf-8", errors="replace")
     source_name = f"Live Feed ({httpx.URL(current_url).host or 'remote'})"
 
     if "json" in content_type or text.lstrip().startswith(("{", "[")):
